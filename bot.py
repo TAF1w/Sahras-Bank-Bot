@@ -47,6 +47,7 @@ class BankBot(commands.Bot):
             await self.tree.sync()
 
 intents = discord.Intents.default()
+intents.members = True
 bot = BankBot(command_prefix="!", intents=intents)
 
 def admin_only(interaction: discord.Interaction):
@@ -152,6 +153,49 @@ async def statement(interaction: discord.Interaction, العضو: discord.Member
     if not admin_only(interaction):
         return await interaction.response.send_message("هذا الأمر للإدارة فقط.", ephemeral=True)
     await interaction.response.send_message(f"رصيد {العضو.mention}: **{get_balance(العضو.id):,}**.")
+
+@bot.tree.command(name="صرف_رواتب", description="صرف رواتب لجميع أعضاء رتبة معينة")
+@app_commands.describe(الرتبة="الرتبة المستفيدة", المبلغ="مبلغ الراتب لكل عضو")
+async def pay_role(interaction: discord.Interaction, الرتبة: discord.Role, المبلغ: app_commands.Range[int, 1]):
+    if not admin_only(interaction):
+        return await interaction.response.send_message("هذا الأمر للإدارة فقط.", ephemeral=True)
+
+    if not interaction.guild:
+        return await interaction.response.send_message("هذا الأمر يعمل داخل السيرفر فقط.", ephemeral=True)
+
+    if الرتبة.is_default():
+        return await interaction.response.send_message("لا يمكن صرف الرواتب لرتبة الجميع.", ephemeral=True)
+
+    await interaction.response.defer()
+
+    members = [
+        member async for member in interaction.guild.fetch_members(limit=None)
+        if الرتبة in member.roles and not member.bot
+    ]
+
+    if not members:
+        return await interaction.followup.send("لا يوجد أعضاء يحملون هذه الرتبة.")
+
+    with db() as con:
+        for member in members:
+            con.execute(
+                "INSERT OR IGNORE INTO accounts(user_id) VALUES(?)",
+                (member.id,)
+            )
+            con.execute(
+                "UPDATE accounts SET balance = balance + ? WHERE user_id=?",
+                (المبلغ, member.id)
+            )
+
+    total = المبلغ * len(members)
+
+    await interaction.followup.send(
+        f"💰 تم صرف الرواتب بنجاح!\n"
+        f"🏷️ الرتبة: {الرتبة.mention}\n"
+        f"👥 عدد المستفيدين: **{len(members)}**\n"
+        f"💵 راتب الفرد: **{المبلغ:,}**\n"
+        f"💳 إجمالي المصروف: **{total:,}**"
+    )
 
 if not TOKEN:
     raise RuntimeError("ضع DISCORD_TOKEN في متغيرات البيئة قبل تشغيل البوت.")
